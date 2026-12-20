@@ -1,31 +1,35 @@
 esphome:
   name: wakeup-lamp
-  friendly_name: wakeup_lamp
+  friendly_name: Wakeup Lamp
+  includes:
+    - hf3580_i2c.h
 
 esp32:
-  board: esp32-s3-devkitc-1
+  board: seeed_xiao_esp32s3
   framework:
-    type: arduino
+    type: esp-idf
 
 psram:
   mode: octal
   speed: 80MHz
 
+# I2S audio (MAX98357A on smart-wakeup-pcb; requires U2 ~SD_MODE pulled HIGH)
 i2s_audio:
-    i2s_lrclk_pin: GPIO7
-    i2s_bclk_pin: GPIO8
-    
-media_player:
+  i2s_lrclk_pin: GPIO3  # D2
+  i2s_bclk_pin: GPIO5   # D4
+
+speaker:
   - platform: i2s_audio
-    name: ESPHome I2S Media Player
+    id: i2s_speaker
     dac_type: external
-    i2s_dout_pin: GPIO9
-    mode: mono
+    i2s_dout_pin: GPIO6  # D5
+    channel: mono
 
-# Enable logging
+# Enable logging over native USB serial
 logger:
+  hardware_uart: USB_SERIAL_JTAG
 
-# Enable Home Assistant API
+# Enable Home Assistant native API
 api:
   encryption:
     key: "s0DpQzjOVz87B7i3HGyvH2Gg6ATCyfYda/vmz9MqprM="
@@ -37,79 +41,60 @@ ota:
 wifi:
   ssid: !secret wifi_ssid
   password: !secret wifi_password
+  power_save_mode: none
+  output_power: 8.5dB
 
-  # Enable fallback hotspot (captive portal) in case wifi connection fails
+  # Fallback hotspot (captive portal) if WiFi connection fails
   ap:
     ssid: "Wakeup-Lamp Fallback Hotspot"
     password: "mA7cKJQrrIr5"
 
 captive_portal:
-  
 
-number:
-  platform: template
-  name: "Wakeup Minutes"
-  min_value: 1
-  max_value: 45
-  step: 1
-  optimistic: True
-  id: wakeup_minutes
-
-
+# I2C bus (smart-wakeup-pcb: D8/GPIO7 SDA, D9/GPIO8 SCL)
 i2c:
-  sda: GPIO5
-  scl: GPIO6
-  sda_pullup_enabled: True
-  scl_pullup_enabled: True
-  scan: False
+  sda: GPIO7
+  scl: GPIO8
+  sda_pullup_enabled: true
+  scl_pullup_enabled: true
+  frequency: 100kHz
+  scan: true
   id: i2c_bus1
 
+sensor:
+  - platform: tmp102
+    address: 0x48
+    name: "Temperature"
+    update_interval: 60s
+  - platform: ltr_als_ps
+    address: 0x29
+    type: ALS
+    ambient_light:
+      name: "Ambient Light"
+    update_interval: 10s
 
-interval:
-  - interval: 1s
-    then: 
-      - lambda: |-
-          // Syntax: id(bus_id).write(address, data_array, length);
-          uint8_t data[] = {0x00, 0x05};
-          id(i2c_bus1).write(0x51, data, 2);
+number:
+  - platform: template
+    name: "Wakeup Minutes"
+    min_value: 1
+    max_value: 45
+    step: 1
+    optimistic: true
+    id: wakeup_minutes
 
 output:
-  - platform: slow_pwm
-    pin: GPIO2
-    id: my_slow_pwm
-    period: 1s
-    
   - platform: template
     id: manual_light_control
     type: float
     write_action:
       - lambda: |-
-          uint8_t cmd[2] = {0x00, 0x02};
-          uint8_t data[3] = {(uint8_t) (state * 255), 0x00, 0xAA};
-
-          id(i2c_bus1).write(0x51, cmd, 2);
-          id(i2c_bus1).write(0x51, cmd, 0);
-          id(i2c_bus1).write(0x51, data, 3);
-          id(my_slow_pwm).set_level(state);
-  - platform: template
-    id: wakeup_toggle
-    type: binary
-    write_action: 
-      - lambda: |- 
-          uint8_t cmd[2] = {0x00, 0x02};
-          uint8_t data[3] = {(uint8_t) 0x3, 0x2, 0xAA};
-
-          id(i2c_bus1).write(0x51, cmd, 2);
-          id(i2c_bus1).write(0x51, cmd, 0);
-          id(i2c_bus1).write(0x51, data, 3);
-
-
-
+          // Map 0.0..1.0 to HF3580 brightness levels 0x00..0x14 (0..20)
+          const uint8_t level = static_cast<uint8_t>(lroundf(clamp(state, 0.0f, 1.0f) * 20.0f));
+          hf3580::set_brightness(level);
 
 light:
   - platform: monochromatic
-    name: "Light!"
+    name: "Light"
     output: manual_light_control
-  - platform: binary
-    name: "Wakeup"
-    output: wakeup_toggle
+    gamma_correct: 1.0
+    default_transition_length: 0s
