@@ -25,6 +25,12 @@ speaker:
     i2s_dout_pin: GPIO6  # D5
     channel: mono
 
+media_player:
+  - platform: speaker
+    name: "Speaker"
+    announcement_pipeline:
+      speaker: i2s_speaker
+
 # Enable logging over native USB serial
 logger:
   hardware_uart: USB_SERIAL_JTAG
